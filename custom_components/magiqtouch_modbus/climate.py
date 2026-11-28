@@ -1,15 +1,7 @@
 import logging
-import asyncio
-
-from aiohttp import ClientError, ClientTimeout
-
 from homeassistant.components.climate import ClimateEntity
 from homeassistant.components.climate.const import HVACMode
 from homeassistant.const import UnitOfTemperature
-from homeassistant import config_entries
-from homeassistant.helpers import aiohttp_client
-from datetime import timedelta
-from typing import Callable, List
 from homeassistant.components.climate.const import (
     ClimateEntityFeature
 )
@@ -76,52 +68,10 @@ class MagiqtouchZone(CoordinatorEntity,ClimateEntity):
    
     #Command Section
     async def send_hvac_command(self, payload):
-        data = self.coordinator.data
-        if data is None:
-            raise HomeAssistantError("Magiqtouch controller status is unavailable")
-        if data.get("controller_protocol") == "magiqcool":
-            if self.coordinator.wall_control_requested or not data.get("magiqcool_override", False):
-                raise HomeAssistantError(
-                    "Magiqtouch is set to Wall controller; select Home Assistant control first"
-                )
-        session = aiohttp_client.async_get_clientsession(self.hass)
-        timeout = ClientTimeout(total=20, connect=5, sock_read=15)
-        commandurl = self.api_url.rstrip("/") + "/command"
-        last_status = None
-        for attempt in range(2):
-            try:
-                async with session.post(
-                    commandurl,
-                    data=payload,
-                    headers={"Content-Type": "text/plain"},
-                    timeout=timeout,
-                ) as response:
-                    await response.read()
-                    if response.status == 200:
-                        return
-                    last_status = response.status
-                    _LOGGER.error(
-                        "Failed to send command %s. Server: %s Response Status: %s",
-                        payload,
-                        commandurl,
-                        response.status,
-                    )
-                    response.raise_for_status()
-            except (ClientError, asyncio.TimeoutError) as ex:
-                if attempt == 1:
-                    _LOGGER.error("Command %s failed after retry: %r", payload, ex)
-                    raise HomeAssistantError(
-                        f"Magiqtouch command {payload} failed: {ex!r}"
-                    ) from ex
-                await asyncio.sleep(1)
-        raise HomeAssistantError(
-            f"Magiqtouch command {payload} failed: HTTP {last_status} from {commandurl}"
-        )
+        await self.coordinator.async_queue_commands(payload)
 
     async def _async_send_commands(self, *payloads):
-        for payload in payloads:
-            await self.send_hvac_command(payload)
-        self.hass.async_create_task(self.coordinator.async_request_refresh())
+        await self.coordinator.async_queue_commands(*payloads)
 
     #Mode Change.
     async def async_set_hvac_mode(self, new_hvac_mode: str):
@@ -143,9 +93,11 @@ class MagiqtouchZone(CoordinatorEntity,ClimateEntity):
         await self._async_send_commands(*commands)
 
     async def async_set_fan_mode(self, new_fan_mode: str):  
-        if self.coordinator.data == None:
+        if self.coordinator.lastresult is None:
             raise HomeAssistantError("Magiqtouch controller status is unavailable")
-        systemmode = self.coordinator.data.get('system_mode')
+        pending_mode = self.coordinator.commands.pending.get("mode")
+        systemmode = (int(pending_mode.payload.split("=", 1)[1]) if pending_mode
+                      else self.coordinator.lastresult.get('system_mode'))
         #Automatic Temperature
         if systemmode == 2:
             if new_fan_mode == "Temperature":
@@ -156,7 +108,8 @@ class MagiqtouchZone(CoordinatorEntity,ClimateEntity):
         elif systemmode == 3:
             if new_fan_mode != "Temperature": #Swap mode from Auto.
                 command = "mode=2"
-                await self.send_hvac_command(command)
+                await self._async_send_commands(command, f"fanspeed={new_fan_mode}")
+                return
         command = f"fanspeed={new_fan_mode}"         
         await self._async_send_commands(command)
         
@@ -193,6 +146,10 @@ class MagiqtouchZone(CoordinatorEntity,ClimateEntity):
     @property
     def available(self):
         return super().available and self.coordinator.data is not None
+
+    @property
+    def extra_state_attributes(self):
+        return self.coordinator.status_attributes
 
     @property
     def unique_id(self):

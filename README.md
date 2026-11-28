@@ -32,16 +32,27 @@ The selector displays the `magiqcool_override` value reported by the ESP32. MagI
 
 Zone 1 supports power, fan, and cooler modes when the configured hardware provides them. Version 1.1.5 keeps numeric fan speeds available while the unit is off, sends commands as plain text, and reports failed commands to Home Assistant. Version 1.1.6 uses MagIQcool requested power and operating state to show **Off** when the unit is idle; the ESP32 may still report `system_power: 1` in that state. Commands refresh the integration's status after they are sent.
 
-If a climate command fails, check the Home Assistant log for `magiqtouch_modbus` errors and read the ESP32's status at its base URL. Useful MagIQcool fields include `magiqcool_override`, `magiqcool_requested_power`, `magiqcool_requested_fan_speed`, `magiqcool_operating_state`, and `hvac_link_healthy`. A successful HTTP response means the ESP32 accepted the command; compare the requested values with the reported fan speed and operating state to confirm that the HVAC unit applied it.
+Version 1.1.8 queues commands through brief network outages instead of failing a climate service call immediately. Useful MagIQcool fields include `magiqcool_override`, `magiqcool_requested_power`, `magiqcool_requested_fan_speed`, `magiqcool_operating_state`, and `hvac_link_healthy`. A successful HTTP response means the ESP32 accepted the command; compare the requested values with the reported fan speed and operating state to confirm that the HVAC unit applied it.
+
+### Intermittent connections and pending commands (v1.1.8)
+
+Ask for cooling and fan speed 5 once. HA remembers the latest value for each setting for up to ten minutes, polls for the board, and retries unconfirmed commands. A new fan speed replaces the old one; repeating the same pending request does not reset its deadline. Mode and fan settings are sent before power-on. A later status response must match the request before it leaves the queue; HTTP 200 alone does not count as confirmation. Physical preparation/cooling remains whatever the plant reports.
+
+All status, command and ownership requests use one serialized connection path. After communication errors, HA waits at least 15 seconds before another attempt; healthy polling remains every five seconds. Temporary errors are debug messages, with an outage warning only after ten minutes. Invalid commands and expired requests still produce warnings. Last-known state stays available for ten minutes rather than disappearing after a handful of missed polls. After that the entity becomes unavailable until a valid response arrives.
+
+Climate and control-source attributes show `controller_connection`, `status_age_seconds`, `pending_commands`, `command_status`, and `last_communication_error`. Treat old state as last-known, not live confirmation. Pending requests are in memory and do not survive an HA restart/reload.
+
+Selecting **Wall controller** cancels pending climate requests immediately, even while offline; the ownership change itself is queued. Retries do not silently take ownership from a board reporting wall control, including its reboot/heartbeat fallback. Such requests pause with `waiting_for_wall_control_release` until **Home Assistant** control is explicitly selected (or they expire). Firmware's independent five-minute heartbeat fallback still applies; the ten-minute HA grace does not disable it.
 
 ### Recent fixes
 
 ### Home Assistant heartbeat (v1.1.7)
 
-When firmware advertises `ha_heartbeat_supported`, successful HA polls renew its ownership lease with `heartbeat=ha` while Home Assistant owns control. The heartbeat never takes ownership from the wall controller. Compatible firmware starts in wall control after reboot and returns to wall control after 120 seconds without a heartbeat or accepted control command. Older firmware receives no heartbeat requests. This change requires a separate ESP32 firmware deployment to enable fallback when HA goes offline.
+When firmware advertises `ha_heartbeat_supported`, successful HA polls renew its ownership lease with `heartbeat=ha` while Home Assistant owns control. The heartbeat never takes ownership from the wall controller. Compatible firmware starts in wall control after reboot and returns to wall control after its ownership lease expires without a heartbeat or accepted control command. Read `ha_control_lease_seconds` for the running firmware's value: older firmware uses 120 seconds; the 2026-11-28 update uses 300 seconds. Older firmware without this feature receives no heartbeat requests. Offline fallback requires a separate ESP32 firmware deployment.
 
 | Version | Changes |
 | --- | --- |
+| 1.1.8 | Ten-minute last-known-state grace and bounded latest-command retries; serialized requests, quieter transient errors, pending-state attributes, and wall-control cancellation. |
 | 1.1.7 | Renew compatible firmware's HA ownership lease while HA owns control; preserve deliberate wall-panel selection. Requires a separate firmware update for offline fallback. |
 | 1.1.6 | Prevent Zone climate commands while Wall controller is selected; correct the idle MagIQcool climate state. |
 | 1.1.5 | Improve climate command errors and status refresh; keep fan speed controls available while off. |

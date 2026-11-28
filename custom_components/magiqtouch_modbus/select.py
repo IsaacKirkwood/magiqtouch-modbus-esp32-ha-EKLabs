@@ -1,7 +1,6 @@
 import logging
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -59,32 +58,8 @@ class MagiqCoolControlSource(CoordinatorEntity, SelectEntity):
         )
 
     async def async_select_option(self, option: str):
-        previous_wall_control_requested = self.coordinator.wall_control_requested
-        if option == WALL_CONTROLLER:
-            self.coordinator.wall_control_requested = True
-        payload = "override=on" if option == HOME_ASSISTANT else "override=off"
-        command_url = self.api_url.rstrip("/") + "/command"
-        session = aiohttp_client.async_get_clientsession(self.hass)
+        await self.coordinator.async_queue_control_source(option == HOME_ASSISTANT)
 
-        try:
-            async with session.post(
-                command_url,
-                data=payload,
-                headers={"Content-Type": "text/plain"},
-            ) as response:
-                if response.status != 200:
-                    self.coordinator.wall_control_requested = previous_wall_control_requested
-                    _LOGGER.error(
-                        "Failed to select control source %s. Server returned %s",
-                        option,
-                        response.status,
-                    )
-                    return
-        except Exception:
-            self.coordinator.wall_control_requested = previous_wall_control_requested
-            _LOGGER.exception("Failed to select MagIQcool control source %s", option)
-            return
-
-        if option == HOME_ASSISTANT:
-            self.coordinator.wall_control_requested = False
-        await self.coordinator.async_request_refresh()
+    @property
+    def extra_state_attributes(self):
+        return self.coordinator.status_attributes
