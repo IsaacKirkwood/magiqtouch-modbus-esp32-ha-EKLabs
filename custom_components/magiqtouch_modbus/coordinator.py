@@ -37,7 +37,7 @@ class MTMODCoordinator(DataUpdateCoordinator):
     @property
     def status_attributes(self):
         age = None if self._last_success is None else int(monotonic() - self._last_success)
-        return {
+        attributes = {
             "controller_connection": "connected" if self._connected else "reconnecting",
             "status_age_seconds": age,
             "pending_commands": [item.payload for item in self.commands.pending.values()],
@@ -50,6 +50,16 @@ class MTMODCoordinator(DataUpdateCoordinator):
                 "confirmed" if self._connected else "last_known"),
             "last_communication_error": self._last_error,
         }
+        # Keep requested mode separate from physical feedback for learning.
+        for source, target in {
+            "magiqcool_preparing": "controller_preparing",
+            "magiqcool_cooling_active": "controller_cooling_active",
+            "magiqcool_operating_state": "controller_operating_state",
+            "hvac_link_healthy": "hvac_link_healthy",
+        }.items():
+            if isinstance(self.lastresult, dict) and source in self.lastresult:
+                attributes[target] = self.lastresult[source]
+        return attributes
 
     async def async_queue_commands(self, *payloads):
         data = self.lastresult

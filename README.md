@@ -46,12 +46,23 @@ Selecting **Wall controller** cancels pending climate requests immediately, even
 
 ### Recent fixes
 
+### Physical feedback for thermal learning (v1.1.9)
+
+Climate and control-source attributes now expose `controller_preparing`,
+`controller_cooling_active`, `controller_operating_state` and `hvac_link_healthy`
+when the firmware supplies them. Requested Cool mode is separate from physical
+cooling feedback. RoomMind v0.8.30 uses these fields to exclude pad preparation,
+unhealthy links, queued commands and cached offline status from thermal learning.
+This update does not change the ten-minute retry policy or firmware ownership
+fallback. No ESP32 firmware flash is required.
+
 ### Home Assistant heartbeat (v1.1.7)
 
 When firmware advertises `ha_heartbeat_supported`, successful HA polls renew its ownership lease with `heartbeat=ha` while Home Assistant owns control. The heartbeat never takes ownership from the wall controller. Compatible firmware starts in wall control after reboot and returns to wall control after its ownership lease expires without a heartbeat or accepted control command. Read `ha_control_lease_seconds` for the running firmware's value: older firmware uses 120 seconds; the 2026-11-28 update uses 300 seconds. Older firmware without this feature receives no heartbeat requests. Offline fallback requires a separate ESP32 firmware deployment.
 
 | Version | Changes |
 | --- | --- |
+| 1.1.9 | Expose physical preparation, cooling and HVAC-link feedback for reliable RoomMind thermal learning. |
 | 1.1.8 | Ten-minute last-known-state grace and bounded latest-command retries; serialized requests, quieter transient errors, pending-state attributes, and wall-control cancellation. |
 | 1.1.7 | Renew compatible firmware's HA ownership lease while HA owns control; preserve deliberate wall-panel selection. Requires a separate firmware update for offline fallback. |
 | 1.1.6 | Prevent Zone climate commands while Wall controller is selected; correct the idle MagIQcool climate state. |

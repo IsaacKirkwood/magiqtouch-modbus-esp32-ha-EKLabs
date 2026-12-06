@@ -129,6 +129,15 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         await self.c._async_update()
         self.hass.session.sent.clear()
 
+    async def test_physical_cooling_feedback_is_separate_from_requested_mode(self):
+        self.c.lastresult.update(magiqcool_preparing=True, magiqcool_cooling_active=False,
+                                 magiqcool_operating_state=2, hvac_link_healthy=True)
+        attrs = self.c.status_attributes
+        self.assertTrue(attrs['controller_preparing'])
+        self.assertFalse(attrs['controller_cooling_active'])
+        self.assertTrue(attrs['hvac_link_healthy'])
+        self.assertEqual(attrs['controller_operating_state'], 2)
+
     async def test_offline_ten_minute_grace_then_recovery(self):
         self.hass.session.get_error = asyncio.TimeoutError()
         self.now += 1
